@@ -161,6 +161,39 @@ class TestCli(unittest.TestCase):
             with open(html, encoding="utf-8") as fh:
                 self.assertIn("lib\ufffd2Jraw.so", fh.read())
 
+    def test_names_outside_the_code_page_of_a_redirected_stdout(self):
+        import tarfile
+        cases = [(self.tar_with("lib/\u5e93.so"), "lib/\\u5e93.so"),  # a CJK name, UTF-8 in the tar
+                 (self.tar_with("lib\x9b2Jraw.so", format=tarfile.GNU_FORMAT, encoding="latin-1"),
+                  "lib\\ufffd2Jraw.so"),  # a raw byte 0x9b, read as U+FFFD
+                 (self.tar_with("lib/\u0431\u0438\u0431.so"), "lib/\u0431\u0438\u0431.so")]  # Cyrillic, in cp1251
+        for path, shown in cases:
+            for extra in ((), ("--details",)):
+                with self.subTest(shown=shown, extra=extra):
+                    # strict cp1251, like stdout redirected to a file or a pipe on a Russian Windows
+                    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1251")
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                        code = main([path, *extra])
+                    out.flush()
+                    self.assertEqual(code, 0)
+                    self.assertIn(shown, out.buffer.getvalue().decode("cp1251"))
+
+    def test_error_messages_outside_the_code_page_of_a_redirected_stderr(self):
+        path = os.path.join("definitely", "not", "\u5e93\x1b[2K.bin")
+        err = io.TextIOWrapper(io.BytesIO(), encoding="cp1251")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = main([path])
+        err.flush()
+        self.assertEqual(code, 1)
+        shown = path.replace("\u5e93", "\\u5e93").replace("\x1b", "\\x1b")
+        self.assertIn("not found: " + shown, err.buffer.getvalue().decode("cp1251"))
+
+    def test_lone_surrogates_are_escaped(self):
+        from pqscan.cli import printable
+        self.assertEqual(printable("lib\udc9b2J.so"), "lib\\x9b2J.so")  # a byte kept by surrogateescape
+        self.assertEqual(printable("lib\ud800.so"), "lib\\ud800.so")
+        self.assertEqual(printable("lib/\u5e93\x1b.so"), "lib/\u5e93\\x1b.so")
+
 
 if __name__ == "__main__":
     unittest.main()
